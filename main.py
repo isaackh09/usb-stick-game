@@ -6,6 +6,10 @@ import time
 import json
 import keyboard
 from dataclasses import dataclass, field
+from typing import Callable
+from types import ModuleType
+import importlib.util
+
 @dataclass
 class PlayerData:
     name: str = "Bot"
@@ -112,6 +116,75 @@ class PlayerData:
             encoding="utf-8",
         )
 
+@dataclass
+class Fighter:
+    drive: str
+    info: str
+    data: PlayerData
+    decide: Callable[[dict], str] | None = None
+    x: int = 0
+    y: int = 0
+    hp: int = 100
+    alive: bool = True
+
+    @property
+    def name(self) -> str:
+        return self.data.name
+
+    @property
+    def player_data_path(self) -> Path:
+        return self.info["player_data_path"]
+
+    def reset_match_state(self, x:int, y:int, hp:int = 100) -> None:
+        self.x = x
+        self.y = y
+        self.hp = hp
+        self.alive = True
+
+def load_bot_decide(bot_path: str | Path, module_name: str) -> tuple[bool, str, Callable | None]:
+    path = Path(bot_path)
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        return False, f"Could not create module spec for {path.name}", None
+
+    module: ModuleType = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        return False, f"Error importing {path.name}: {exc}", None
+
+    decide_fn = getattr(module, "decide", None)
+    if not callable(decide_fn):
+        return False, f"{path.name} must define a callable decide(state) function", None
+
+    return True, "Bot loaded", decide_fn
+
+def load_data(players: dict[str, dict]) -> tuple[bool, str, list[Fighter]]: # now we're in business
+    fighters = []
+
+    for idx, (drive, entry) in enumerate(players.items()):
+        info = entry.get("info")
+        data = entry.get("data")
+
+        if not isinstance(info, dict) or "bot_path" not in info or not isinstance(data, PlayerData):
+            return False, f"Invalid player entry on {drive}", []
+
+        ok, reason, decide_fn = load_bot_decide(info["bot_path"], module_name = f"bot_{idx}_drive_{drive[0].lower()}")
+        
+        if not ok or decide_fn is None:
+            return False, f"Drive {drive[0]}: {reason}", []
+
+        fighters.append(
+            Fighter(
+                drive=drive,
+                info=info,
+                data=data,
+                decide=decide_fn
+            )
+        )
+
+    return True, "All fighters loaded", fighters
+
 def check_removable(drive: Path):
     DRIVE_REMOVABLE = 2
     drive_type = ctypes.windll.kernel32.GetDriveTypeW(str(drive))
@@ -204,9 +277,17 @@ def poll_drives():
         if keyboard.is_pressed("space"):
             if len(current_drives) < 2:
                 print("Not enough players (at least 2 players needed)")
-            # Load data
+                time.sleep(0.25)
+                continue
+
+            ok, message, fighters = load_data(players)
+            if not ok:
+                print(f"Cannot start match: {message}")
+                time.sleep(0.25)
+                continue
+
             else:
-                break
+                return ok, fighters
 
         if time.time() >= start_time + 99:
             break
@@ -215,4 +296,14 @@ def poll_drives():
 
         
 if __name__ == "__main__":
-    poll_drives()
+    ok, fighters = poll_drives()
+
+    if ok:
+        print(f"Loaded {len(fighters)} fighters:")
+        for f in fighters:
+            print(
+                f"  - {f.name} on {f.drive} | "
+                f"W:{f.data.wins} L:{f.data.losses} | "
+                f"hp={f.hp} alive={f.alive} | "
+                f"decide={callable(f.decide)} ({getattr(f.decide, '__name__', 'unknown')})"
+            )
