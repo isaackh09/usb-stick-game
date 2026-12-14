@@ -202,9 +202,11 @@ def poll_drives():
                 rejected.remove(drive)
 
         if keyboard.is_pressed("space"):
-            # Check if there are enough players (2)
+            if len(current_drives) < 2:
+                print("Not enough players (at least 2 players needed)")
             # Load data
-            break
+            else:
+                break
 
         if time.time() >= start_time + 99:
             break
