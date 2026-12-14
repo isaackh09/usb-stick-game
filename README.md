@@ -1,4 +1,4 @@
-# USB Arena
+# USB Arena (WIP)
 
 An offline Python grid-arena game where players bring their own USB drives acting as game cartridges. Each cartridge stores a custom Python bot script and persistent match statistics (`player_data.json`) that update across bouts.
 
